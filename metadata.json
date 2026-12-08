@@ -1,0 +1,8 @@
+{
+  "name": "Kora Direct",
+  "description": "Factory-direct commerce marketplace connecting buyers directly with verified sellers and manufacturers, with real-time order tracking, seller inventory management, and platform administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
