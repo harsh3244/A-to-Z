@@ -160,6 +160,7 @@ export interface ProductFormInput {
   description: string;
   specsText: string;
   imageUrl: string;
+  images?: string[];
 }
 
 export function validateProductForm(input: ProductFormInput): Record<string, string> {
@@ -237,8 +238,8 @@ export function validateEmailPasswordLogin(input: EmailPasswordLoginInput): Reco
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
     errors.email = 'Enter a valid email address.';
   }
-  if (!input.password || input.password.length < 6) {
-    errors.password = 'Password must be at least 6 characters.';
+  if (!input.password || input.password.trim().length < 1) {
+    errors.password = 'Enter your password.';
   }
   return errors;
 }

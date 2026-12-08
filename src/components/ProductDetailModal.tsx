@@ -20,10 +20,18 @@ export function ProductDetailModal({
 }: ProductDetailModalProps) {
   const { shops, reviews, cart, addToCart } = useMarketplace();
   const [quantity, setQuantity] = useState(1);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
 
   useEffect(() => {
     setQuantity(1);
+    setActivePhotoIndex(0);
   }, [product?.id]);
+
+  const galleryPhotos = useMemo(() => {
+    if (!product) return [];
+    if (product.images && product.images.length > 0) return product.images;
+    return product.imageUrl ? [product.imageUrl] : [];
+  }, [product]);
 
   const inCartQty = useMemo(
     () => (product ? cart.find((item) => item.productId === product.id)?.quantity ?? 0 : 0),
@@ -92,11 +100,39 @@ export function ProductDetailModal({
           <div className="lg:col-span-6">
             <div className="aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
               <ProductImage
-                src={product.imageUrl}
+                src={galleryPhotos[activePhotoIndex] || product.imageUrl}
                 alt={product.title}
                 className="w-full h-full object-cover"
               />
             </div>
+
+            {galleryPhotos.length > 1 && (
+              <div
+                data-testid="pdp-photo-thumbnails"
+                className="mt-3 grid grid-cols-4 gap-2.5"
+              >
+                {galleryPhotos.map((photo, idx) => (
+                  <button
+                    key={`${photo.slice(0, 24)}-${idx}`}
+                    type="button"
+                    onClick={() => setActivePhotoIndex(idx)}
+                    aria-label={`View product photo ${idx + 1}`}
+                    aria-pressed={activePhotoIndex === idx}
+                    className={`aspect-[4/3] rounded-lg overflow-hidden border-2 bg-slate-100 transition-all ${
+                      activePhotoIndex === idx
+                        ? 'border-amber-500 ring-2 ring-amber-200'
+                        : 'border-slate-200 hover:border-slate-400'
+                    }`}
+                  >
+                    <ProductImage
+                      src={photo}
+                      alt={`${product.title} view ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
 
             {product.specs.length > 0 && (
               <div className="mt-6 pt-5 border-t border-slate-200">

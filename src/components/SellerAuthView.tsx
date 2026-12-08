@@ -56,7 +56,7 @@ export function SellerAuthView({ onNavigate }: SellerAuthViewProps) {
     signOutUser,
   } = useMarketplace();
 
-  const [tab, setTab] = useState<'login' | 'register'>('register');
+  const [tab, setTab] = useState<'login' | 'register'>('login');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPass, setShowLoginPass] = useState(false);

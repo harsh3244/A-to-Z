@@ -36,6 +36,9 @@ import {
   testConnection,
 } from '../lib/firebase';
 import {
+  DUMMY_ACCOUNTS,
+  LEGACY_DUMMY_PRODUCT_IDS,
+  LEGACY_DUMMY_SHOP_IDS,
   SEED_DISPUTES,
   SEED_MANAGEMENT_REQUESTS,
   SEED_ORDERS,
@@ -55,6 +58,7 @@ import {
   type RegistrationFormInput,
   type ShopFormInput,
 } from '../utils/commerce';
+import { sanitizeImageUrl, sanitizeProductImages } from '../utils/imageUpload';
 import type {
   CartItem,
   Dispute,
@@ -69,6 +73,60 @@ import type {
   UserProfile,
   UserRole,
 } from '../types/marketplace';
+
+const STORAGE_KEYS = {
+  previewProfile: 'atoz_v2_preview_profile',
+  shops: 'atoz_v2_shops',
+  products: 'atoz_v2_products',
+  cart: 'atoz_v2_cart',
+  orders: 'atoz_v2_orders',
+  reviews: 'atoz_v2_reviews',
+  disputes: 'atoz_v2_disputes',
+  payouts: 'atoz_v2_payouts',
+  managementRequests: 'atoz_v2_management_requests',
+} as const;
+
+function readStorage<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage<T>(key: string, value: T): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (value === null) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function loadInitialShops(): Shop[] {
+  const stored = readStorage<Shop[]>(STORAGE_KEYS.shops, SEED_SHOPS);
+  const byId = new Map<string, Shop>();
+  for (const s of SEED_SHOPS) byId.set(s.id, s);
+  for (const s of stored) {
+    if (!LEGACY_DUMMY_SHOP_IDS.has(s.id)) byId.set(s.id, s);
+  }
+  return Array.from(byId.values());
+}
+
+function isLegacyDummyProductId(id: string): boolean {
+  if (LEGACY_DUMMY_PRODUCT_IDS.has(id)) return true;
+  for (const prefix of LEGACY_DUMMY_PRODUCT_IDS) {
+    if (id.startsWith(`${prefix}_`)) return true;
+  }
+  return false;
+}
 
 function tsToIso(value: unknown): string {
   if (value instanceof Timestamp) return value.toDate().toISOString();
@@ -198,7 +256,6 @@ interface MarketplaceContextValue {
   deleteProduct: (productId: string) => Promise<void>;
   updatePayoutStatus: (payoutId: string, status: PayoutStatus) => Promise<void>;
   createSettlementPayout: (shopId: string) => Promise<void>;
-  syncSeedCatalogToFirestore: () => Promise<void>;
 }
 
 const MarketplaceContext = createContext<MarketplaceContextValue | null>(null);
@@ -208,23 +265,85 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [firebaseConnected, setFirebaseConnected] = useState(true);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseProfile, setFirebaseProfile] = useState<UserProfile | null>(null);
-  const [previewProfile, setPreviewProfile] = useState<UserProfile | null>(null);
+  const [previewProfile, setPreviewProfile] = useState<UserProfile | null>(() =>
+    readStorage<UserProfile | null>(STORAGE_KEYS.previewProfile, null)
+  );
   const [isAdminDoc, setIsAdminDoc] = useState(false);
   const [catalogSource, setCatalogSource] = useState<'firestore' | 'seed'>('seed');
   const [catalogLoading, setCatalogLoading] = useState(true);
 
-  const [shops, setShops] = useState<Shop[]>(SEED_SHOPS);
-  const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
-  const [reviews, setReviews] = useState<Review[]>(SEED_REVIEWS);
-  const [disputes, setDisputes] = useState<Dispute[]>(SEED_DISPUTES);
-  const [payouts, setPayouts] = useState<Payout[]>(SEED_PAYOUTS);
-  const [managementRequests, setManagementRequests] = useState<ManagementRequest[]>(
-    SEED_MANAGEMENT_REQUESTS
+  const [shops, setShops] = useState<Shop[]>(() => loadInitialShops());
+  const [products, setProducts] = useState<Product[]>(() =>
+    readStorage<Product[]>(STORAGE_KEYS.products, SEED_PRODUCTS).filter(
+      (p) => !isLegacyDummyProductId(p.id)
+    )
+  );
+  const [cart, setCart] = useState<CartItem[]>(() =>
+    readStorage<CartItem[]>(STORAGE_KEYS.cart, [])
+  );
+  const [orders, setOrders] = useState<Order[]>(() =>
+    readStorage<Order[]>(STORAGE_KEYS.orders, SEED_ORDERS).filter(
+      (o) => !o.id.startsWith('ord_seed_')
+    )
+  );
+  const [reviews, setReviews] = useState<Review[]>(() =>
+    readStorage<Review[]>(STORAGE_KEYS.reviews, SEED_REVIEWS)
+  );
+  const [disputes, setDisputes] = useState<Dispute[]>(() =>
+    readStorage<Dispute[]>(STORAGE_KEYS.disputes, SEED_DISPUTES).filter(
+      (d) => !d.id.startsWith('disp_seed_')
+    )
+  );
+  const [payouts, setPayouts] = useState<Payout[]>(() =>
+    readStorage<Payout[]>(STORAGE_KEYS.payouts, SEED_PAYOUTS).filter(
+      (p) => !p.id.startsWith('pay_seed_')
+    )
+  );
+  const [managementRequests, setManagementRequests] = useState<ManagementRequest[]>(() =>
+    readStorage<ManagementRequest[]>(STORAGE_KEYS.managementRequests, SEED_MANAGEMENT_REQUESTS).filter(
+      (r) => !r.id.startsWith('mgmt_req_seed_')
+    )
   );
   const [notice, setNotice] = useState<NoticeBanner | null>(null);
   const [cartToast, setCartToast] = useState<CartToastNotice | null>(null);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.previewProfile, previewProfile);
+  }, [previewProfile]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.shops, shops);
+  }, [shops]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.products, products);
+  }, [products]);
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      writeStorage(STORAGE_KEYS.cart, cart);
+    }
+  }, [cart, firebaseUser]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.orders, orders);
+  }, [orders]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.reviews, reviews);
+  }, [reviews]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.disputes, disputes);
+  }, [disputes]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.payouts, payouts);
+  }, [payouts]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.managementRequests, managementRequests);
+  }, [managementRequests]);
 
   const showNotice = useCallback((tone: NoticeBanner['tone'], message: string) => {
     setNotice({ id: Date.now(), tone, message });
@@ -297,17 +416,26 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       (snap) => {
         setCatalogLoading(false);
         if (!snap.empty) {
-          const liveProducts = snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              ...data,
-              id: d.id,
-              createdAt: tsToIso(data.createdAt),
-              updatedAt: tsToIso(data.updatedAt),
-            } as Product;
-          });
-          setProducts(liveProducts);
-          setCatalogSource('firestore');
+          const liveProducts = snap.docs
+            .filter((d) => !isLegacyDummyProductId(d.id))
+            .map((d) => {
+              const data = d.data();
+              return {
+                ...data,
+                id: d.id,
+                createdAt: tsToIso(data.createdAt),
+                updatedAt: tsToIso(data.updatedAt),
+              } as Product;
+            });
+          if (liveProducts.length > 0) {
+            setProducts((prev) => {
+              const merged = new Map<string, Product>();
+              for (const p of prev) merged.set(p.id, p);
+              for (const p of liveProducts) merged.set(p.id, p);
+              return Array.from(merged.values());
+            });
+            setCatalogSource('firestore');
+          }
         }
       },
       () => {
@@ -319,20 +447,29 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       shopsQuery,
       (snap) => {
         if (!snap.empty) {
-          const liveShops = snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              ...data,
-              id: d.id,
-              createdAt: tsToIso(data.createdAt),
-              updatedAt: tsToIso(data.updatedAt),
-            } as Shop;
-          });
-          setShops(liveShops);
+          const liveShops = snap.docs
+            .filter((d) => !LEGACY_DUMMY_SHOP_IDS.has(d.id))
+            .map((d) => {
+              const data = d.data();
+              return {
+                ...data,
+                id: d.id,
+                createdAt: tsToIso(data.createdAt),
+                updatedAt: tsToIso(data.updatedAt),
+              } as Shop;
+            });
+          if (liveShops.length > 0) {
+            setShops((prev) => {
+              const merged = new Map<string, Shop>();
+              for (const s of prev) merged.set(s.id, s);
+              for (const s of liveShops) merged.set(s.id, s);
+              return Array.from(merged.values());
+            });
+          }
         }
       },
       () => {
-        // Retain deterministic catalog if unauthenticated read is unavailable
+        // Retain local catalog if unauthenticated read is unavailable
       }
     );
 
@@ -825,6 +962,39 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       password: string,
       expectedPortal?: 'buyer' | 'seller'
     ): Promise<boolean> => {
+      const normalizedEmail = email.trim().toLowerCase();
+      const normalizedPassword = password.trim();
+      const dummyAccount = DUMMY_ACCOUNTS.find(
+        (acc) => acc.email.toLowerCase() === normalizedEmail
+      );
+
+      if (dummyAccount) {
+        if (dummyAccount.password !== normalizedPassword) {
+          showNotice('error', 'Invalid email or password.');
+          return false;
+        }
+        if (expectedPortal === 'seller' && dummyAccount.profile.role !== 'seller') {
+          showNotice(
+            'error',
+            'This account is a Buyer account. Sign in with a Seller account (e.g. seller1@apex.create) for Seller Studio.'
+          );
+          return false;
+        }
+        if (firebaseUser) {
+          await signOut(auth).catch(() => {});
+        }
+        const sessionProfile: UserProfile = {
+          ...dummyAccount.profile,
+          updatedAt: new Date().toISOString(),
+        };
+        setPreviewProfile(sessionProfile);
+        showNotice(
+          'success',
+          `Signed in as ${sessionProfile.displayName} (${sessionProfile.email}).`
+        );
+        return true;
+      }
+
       try {
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
         const user = cred.user;
@@ -848,7 +1018,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         return false;
       }
     },
-    [showNotice]
+    [firebaseUser, showNotice]
   );
 
   const registerWithEmailPassword = useCallback(
@@ -1001,29 +1171,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     (role: 'buyer' | 'seller' | 'admin') => {
       const nowIso = new Date().toISOString();
       if (role === 'buyer') {
-        setPreviewProfile({
-          uid: 'demo_buyer_active',
-          displayName: 'Alex Morgan',
-          email: 'alex.morgan@atoz-user.local',
-          role: 'buyer',
-          phone: '+1 415 555 0148',
-          defaultAddress: '410 Townsend St, Apt 3B, San Francisco, 94107',
-          createdAt: '2026-10-01T10:00:00Z',
-          updatedAt: nowIso,
-        });
-        showNotice('success', 'Signed in to A-to-Z Buyer account (Alex Morgan).');
+        const defaultBuyer = DUMMY_ACCOUNTS[0].profile;
+        setPreviewProfile({ ...defaultBuyer, updatedAt: nowIso });
+        showNotice('success', `Signed in as ${defaultBuyer.displayName} (${defaultBuyer.email}).`);
       } else if (role === 'seller') {
-        setPreviewProfile({
-          uid: 'demo_seller_veltro',
-          displayName: 'Veltro Acoustics Team',
-          email: 'ops@veltro-acoustics.local',
-          role: 'seller',
-          phone: '+1 503 555 0190',
-          defaultAddress: '880 NW Industrial Way, Portland, OR',
-          createdAt: '2026-08-12T09:00:00Z',
-          updatedAt: nowIso,
-        });
-        showNotice('success', 'Signed in to Seller Studio (Veltro Acoustics).');
+        const defaultSeller = DUMMY_ACCOUNTS[2].profile;
+        setPreviewProfile({ ...defaultSeller, updatedAt: nowIso });
+        showNotice('success', `Signed in to Seller Studio (${defaultSeller.email}).`);
       } else {
         setPreviewProfile({
           uid: 'admin_harshvardhan',
@@ -1338,7 +1492,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             title: clampText(product.title, 140),
             unitPrice: product.price,
             quantity: nextQty,
-            imageUrl: clampText(product.imageUrl, 500),
+            imageUrl: sanitizeImageUrl(product.imageUrl),
             updatedAt: serverTimestamp(),
           });
         } catch (err) {
@@ -1484,7 +1638,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             title: clampText(i.title, 140),
             unitPrice: i.unitPrice,
             quantity: i.quantity,
-            imageUrl: clampText(i.imageUrl, 500),
+            imageUrl: sanitizeImageUrl(i.imageUrl),
           })),
           subtotal: totals.subtotal,
           shippingFee: totals.shippingFee,
@@ -1994,6 +2148,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         .slice(0, 8);
 
       const compareNum = input.compareAtPrice.trim() ? Number(input.compareAtPrice) : undefined;
+      const sanitizedImages = sanitizeProductImages(input.images, input.imageUrl);
+      const primaryImageUrl = sanitizedImages[0] || '';
 
       const savedProduct: Product = {
         id: productId,
@@ -2008,7 +2164,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         price: Number(input.price),
         compareAtPrice: compareNum,
         stock: Math.round(Number(input.stock)),
-        imageUrl: clampText(input.imageUrl, 500),
+        imageUrl: primaryImageUrl,
+        images: sanitizedImages,
         specs,
         status: 'active',
         soldCount: existing?.soldCount ?? 0,
@@ -2037,6 +2194,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             price: savedProduct.price,
             stock: savedProduct.stock,
             imageUrl: savedProduct.imageUrl,
+            images: savedProduct.images,
             specs: savedProduct.specs,
             status: 'active',
             soldCount: savedProduct.soldCount,
@@ -2206,67 +2364,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     [firebaseUser, isAdmin, orders, shops, showNotice]
   );
 
-  // Explicit user-triggered Firestore seeding (Quota-compliant: <= 10 docs, never on mount)
-  const syncSeedCatalogToFirestore = useCallback(async () => {
-    if (!firebaseUser) {
-      showNotice('info', 'Sign in with Google first to sync starter catalog to Firebase.');
-      return;
-    }
-    try {
-      const batch = writeBatch(db);
-      const primaryShop = SEED_SHOPS[0];
-      const userShopId = sanitizeId(`shop_${firebaseUser.uid.slice(0, 12)}`, 'shop');
-      batch.set(doc(db, 'shops', userShopId), {
-        id: userShopId,
-        ownerId: firebaseUser.uid,
-        name: primaryShop.name,
-        sellerType: primaryShop.sellerType,
-        city: primaryShop.city,
-        country: primaryShop.country,
-        description: primaryShop.description,
-        returnPolicyDays: primaryShop.returnPolicyDays,
-        ratingAvg: 0,
-        ratingCount: 0,
-        status: 'active',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      for (const prod of SEED_PRODUCTS.slice(0, 4)) {
-        const pid = sanitizeId(`${prod.id}_${firebaseUser.uid.slice(0, 6)}`, 'prod');
-        batch.set(doc(db, 'products', pid), {
-          id: pid,
-          shopId: userShopId,
-          sellerId: firebaseUser.uid,
-          shopName: primaryShop.name,
-          shopRatingAvg: 4.9,
-          title: prod.title,
-          sku: prod.sku,
-          category: prod.category,
-          description: prod.description,
-          price: prod.price,
-          compareAtPrice: prod.compareAtPrice ?? prod.price + 60,
-          stock: prod.stock,
-          imageUrl: prod.imageUrl,
-          specs: prod.specs,
-          status: 'active',
-          soldCount: prod.soldCount,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      await batch.commit();
-      showNotice('success', 'Starter manufacturer shop and 4 products synced to Firestore.');
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.WRITE, 'shops_products_seed');
-      } catch (wrapped) {
-        showNotice('error', wrapped instanceof Error ? wrapped.message : 'Unable to sync catalog.');
-      }
-    }
-  }, [firebaseUser, showNotice]);
-
   const value = useMemo<MarketplaceContextValue>(
     () => ({
       authReady,
@@ -2324,7 +2421,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       deleteProduct,
       updatePayoutStatus,
       createSettlementPayout,
-      syncSeedCatalogToFirestore,
     }),
     [
       authReady,
@@ -2382,7 +2478,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       deleteProduct,
       updatePayoutStatus,
       createSettlementPayout,
-      syncSeedCatalogToFirestore,
     ]
   );
 

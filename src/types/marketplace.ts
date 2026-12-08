@@ -84,6 +84,7 @@ export interface Product {
   compareAtPrice?: number;
   stock: number;
   imageUrl: string;
+  images?: string[];
   specs: string[];
   status: ProductStatus;
   soldCount: number;

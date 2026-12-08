@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Box,
   Building2,
   ClipboardList,
-  Database,
+  ImagePlus,
+  Link2,
   Minus,
   Pencil,
   Plus,
+  Star,
   Store,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
@@ -23,6 +26,11 @@ import {
   type ProductFormInput,
   type ShopFormInput,
 } from '../utils/commerce';
+import {
+  compressImageFileToDataUrl,
+  isValidImageSource,
+  MAX_PRODUCT_IMAGES,
+} from '../utils/imageUpload';
 import type { ActiveView, Product, ProductCategory, SellerType } from '../types/marketplace';
 import { ProductImage } from './ProductImage';
 
@@ -44,7 +52,8 @@ const EMPTY_PRODUCT_FORM: ProductFormInput = {
   stock: '20',
   description: '',
   specsText: '',
-  imageUrl: PRODUCT_IMAGE_PRESETS[0].url,
+  imageUrl: '',
+  images: [],
 };
 
 export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
@@ -57,14 +66,12 @@ export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
     isSeller,
     userProfile,
     activeSellerId,
-    isLiveSync,
     signOutUser,
     saveShop,
     saveProduct,
     updateProductStock,
     deleteProduct,
     advanceOrderStatus,
-    syncSeedCatalogToFirestore,
   } = useMarketplace();
 
   const [activeTab, setActiveTab] = useState<SellerTab>('inventory');
@@ -72,6 +79,11 @@ export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [productForm, setProductForm] = useState<ProductFormInput>(EMPTY_PRODUCT_FORM);
   const [productErrors, setProductErrors] = useState<Record<string, string>>({});
+  const [photoUrlInput, setPhotoUrlInput] = useState('');
+  const [photoUploadError, setPhotoUploadError] = useState('');
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Resolve only the authenticated seller's own shop
   const sellerShop = useMemo(
@@ -125,10 +137,18 @@ export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
     setEditingProduct(null);
     setProductForm(EMPTY_PRODUCT_FORM);
     setProductErrors({});
+    setPhotoUrlInput('');
+    setPhotoUploadError('');
     setProductModalOpen(true);
   };
 
   const openEditProductModal = (prod: Product) => {
+    const existingImages =
+      prod.images && prod.images.length > 0
+        ? prod.images
+        : prod.imageUrl
+        ? [prod.imageUrl]
+        : [];
     setEditingProduct(prod);
     setProductForm({
       title: prod.title,
@@ -139,10 +159,86 @@ export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
       stock: String(prod.stock),
       description: prod.description,
       specsText: prod.specs.join('\n'),
-      imageUrl: prod.imageUrl,
+      imageUrl: existingImages[0] || '',
+      images: existingImages,
     });
     setProductErrors({});
+    setPhotoUrlInput('');
+    setPhotoUploadError('');
     setProductModalOpen(true);
+  };
+
+  const currentPhotos = useMemo(() => {
+    if (productForm.images && productForm.images.length > 0) return productForm.images;
+    return productForm.imageUrl ? [productForm.imageUrl] : [];
+  }, [productForm.images, productForm.imageUrl]);
+
+  const setProductPhotos = (nextPhotos: string[]) => {
+    const deduped = Array.from(new Set(nextPhotos.filter(Boolean))).slice(0, MAX_PRODUCT_IMAGES);
+    setProductForm((prev) => ({
+      ...prev,
+      imageUrl: deduped[0] || '',
+      images: deduped,
+    }));
+  };
+
+  const handlePhotoFiles = async (fileList: FileList | File[] | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setPhotoUploadError('');
+
+    const remainingSlots = MAX_PRODUCT_IMAGES - currentPhotos.length;
+    if (remainingSlots <= 0) {
+      setPhotoUploadError(`You can add up to ${MAX_PRODUCT_IMAGES} photos per product.`);
+      return;
+    }
+
+    const filesToProcess = Array.from(fileList).slice(0, remainingSlots);
+    setUploadingPhotos(true);
+    try {
+      const uploaded: string[] = [];
+      for (const file of filesToProcess) {
+        const dataUrl = await compressImageFileToDataUrl(file);
+        uploaded.push(dataUrl);
+      }
+      setProductPhotos([...currentPhotos, ...uploaded]);
+    } catch (err) {
+      setPhotoUploadError(err instanceof Error ? err.message : 'Unable to upload photo.');
+    } finally {
+      setUploadingPhotos(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleAddPhotoUrl = () => {
+    const trimmed = photoUrlInput.trim();
+    if (!trimmed) return;
+    if (!isValidImageSource(trimmed)) {
+      setPhotoUploadError('Enter a valid image link starting with https:// or http://.');
+      return;
+    }
+    if (currentPhotos.length >= MAX_PRODUCT_IMAGES) {
+      setPhotoUploadError(`You can add up to ${MAX_PRODUCT_IMAGES} photos per product.`);
+      return;
+    }
+    setPhotoUploadError('');
+    setProductPhotos([...currentPhotos, trimmed]);
+    setPhotoUrlInput('');
+  };
+
+  const handleSetCoverPhoto = (index: number) => {
+    if (index <= 0 || index >= currentPhotos.length) return;
+    const next = [...currentPhotos];
+    const [picked] = next.splice(index, 1);
+    next.unshift(picked);
+    setProductPhotos(next);
+  };
+
+  const handleRemovePhoto = (index: number) => {
+    const next = currentPhotos.filter((_, i) => i !== index);
+    setProductPhotos(next);
+    setPhotoUploadError('');
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
@@ -154,7 +250,15 @@ export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
       return;
     }
     setProductErrors({});
-    await saveProduct(productForm, sellerShop, editingProduct?.id);
+    await saveProduct(
+      {
+        ...productForm,
+        imageUrl: currentPhotos[0] || '',
+        images: currentPhotos,
+      },
+      sellerShop,
+      editingProduct?.id
+    );
     setProductModalOpen(false);
   };
 
@@ -239,16 +343,6 @@ export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
         </div>
 
         <div className="flex items-center gap-3">
-          {isLiveSync && (
-            <button
-              type="button"
-              onClick={syncSeedCatalogToFirestore}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg whitespace-nowrap shrink-0"
-            >
-              <Database className="w-3.5 h-3.5" aria-hidden="true" />
-              Sync Starter Catalog
-            </button>
-          )}
           {sellerShop && (
             <button
               type="button"
@@ -623,7 +717,7 @@ export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
                         type="text"
                         value={shopForm.name}
                         onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })}
-                        placeholder="Veltro Acoustics"
+                        placeholder="Apex Seller Store"
                         className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
                       />
                       {shopErrors.name && (
@@ -893,22 +987,174 @@ export function SellerStudioView({ onNavigate }: SellerStudioViewProps) {
                   )}
                 </div>
 
-                <div>
-                  <label htmlFor="prod-image" className="block text-xs font-medium text-slate-700">
-                    Catalog Photography
-                  </label>
-                  <select
-                    id="prod-image"
-                    value={productForm.imageUrl}
-                    onChange={(e) => setProductForm({ ...productForm, imageUrl: e.target.value })}
-                    className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="prod-photo-upload"
+                      className="block text-xs font-semibold text-slate-800"
+                    >
+                      Product Photos ({currentPhotos.length}/{MAX_PRODUCT_IMAGES})
+                    </label>
+                    <span className="text-[11px] text-slate-500">
+                      JPG, PNG, or WebP · First photo is the cover
+                    </span>
+                  </div>
+
+                  {/* Upload Dropzone */}
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDraggingPhoto(true);
+                    }}
+                    onDragLeave={() => setIsDraggingPhoto(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDraggingPhoto(false);
+                      handlePhotoFiles(e.dataTransfer.files);
+                    }}
+                    className={`mt-1.5 border-2 border-dashed rounded-xl p-4 text-center transition-colors ${
+                      isDraggingPhoto
+                        ? 'border-blue-500 bg-blue-50/70'
+                        : 'border-slate-300 bg-slate-50/60 hover:border-slate-400'
+                    }`}
                   >
-                    {PRODUCT_IMAGE_PRESETS.map((preset) => (
-                      <option key={preset.url} value={preset.url}>
-                        {preset.label}
-                      </option>
-                    ))}
-                  </select>
+                    <input
+                      ref={fileInputRef}
+                      id="prod-photo-upload"
+                      data-testid="product-photo-file-input"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,image/*"
+                      multiple
+                      disabled={uploadingPhotos || currentPhotos.length >= MAX_PRODUCT_IMAGES}
+                      onChange={(e) => handlePhotoFiles(e.target.files)}
+                      className="sr-only"
+                    />
+
+                    <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        disabled={uploadingPhotos || currentPhotos.length >= MAX_PRODUCT_IMAGES}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {uploadingPhotos ? 'Processing photo...' : 'Upload Photos from Device'}
+                        </span>
+                      </button>
+                      <span className="text-xs text-slate-500">
+                        or drag & drop product images here
+                      </span>
+                    </div>
+
+                    {/* Optional paste URL row */}
+                    <div className="mt-3 pt-3 border-t border-slate-200/80 flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Link2
+                          className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="url"
+                          data-testid="product-photo-url-input"
+                          value={photoUrlInput}
+                          onChange={(e) => setPhotoUrlInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddPhotoUrl();
+                            }
+                          }}
+                          placeholder="Or paste an image URL (https://...)"
+                          className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="product-photo-url-add"
+                        disabled={currentPhotos.length >= MAX_PRODUCT_IMAGES || !photoUrlInput.trim()}
+                        onClick={handleAddPhotoUrl}
+                        className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-50 rounded-lg whitespace-nowrap"
+                      >
+                        Add URL
+                      </button>
+                    </div>
+                  </div>
+
+                  {photoUploadError && (
+                    <p className="mt-1.5 text-xs text-red-600" role="alert">
+                      {photoUploadError}
+                    </p>
+                  )}
+
+                  {/* Uploaded Photos Preview Grid */}
+                  {currentPhotos.length > 0 && (
+                    <div
+                      data-testid="product-photo-previews"
+                      className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3"
+                    >
+                      {currentPhotos.map((photo, idx) => (
+                        <div
+                          key={`${photo.slice(0, 32)}-${idx}`}
+                          className={`relative group rounded-lg overflow-hidden border bg-slate-100 aspect-[4/3] ${
+                            idx === 0 ? 'border-amber-500 ring-2 ring-amber-200' : 'border-slate-200'
+                          }`}
+                        >
+                          <ProductImage
+                            src={photo}
+                            alt={`Product photo ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                          {idx === 0 ? (
+                            <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold bg-slate-900/85 text-amber-300 rounded">
+                              <Star className="w-2.5 h-2.5 fill-amber-300" aria-hidden="true" />
+                              Cover
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSetCoverPhoto(idx)}
+                              className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-semibold bg-slate-900/80 hover:bg-slate-900 text-white rounded"
+                            >
+                              Set Cover
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePhoto(idx)}
+                            aria-label={`Remove product photo ${idx + 1}`}
+                            className="absolute top-1.5 right-1.5 p-1 bg-slate-900/80 hover:bg-red-600 text-white rounded-md transition-colors"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Quick Sample Presets (Optional) */}
+                  {currentPhotos.length < MAX_PRODUCT_IMAGES && (
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 mr-1">
+                        <ImagePlus className="w-3 h-3" aria-hidden="true" />
+                        Quick sample:
+                      </span>
+                      {PRODUCT_IMAGE_PRESETS.map((preset) => {
+                        const alreadyAdded = currentPhotos.includes(preset.url);
+                        return (
+                          <button
+                            key={preset.url}
+                            type="button"
+                            disabled={alreadyAdded}
+                            onClick={() => setProductPhotos([...currentPhotos, preset.url])}
+                            className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 rounded-md transition-colors"
+                          >
+                            + {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 

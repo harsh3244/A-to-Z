@@ -348,16 +348,22 @@ test('validateProfileForm enforces displayName, phone, and address boundaries', 
   assert.deepEqual(valid, {});
 });
 
-test('validateEmailPasswordLogin and email registration enforce valid email and matching 6+ char passwords', () => {
-  const badLogin = validateEmailPasswordLogin({ email: 'not-an-email', password: '123' });
+test('validateEmailPasswordLogin and email registration enforce valid email and passwords', () => {
+  const badLogin = validateEmailPasswordLogin({ email: 'not-an-email', password: '' });
   assert.ok(badLogin.email);
   assert.ok(badLogin.password);
 
-  const okLogin = validateEmailPasswordLogin({
-    email: 'buyer@example.com',
-    password: 'strongPassword123',
+  const okDummyBuyer = validateEmailPasswordLogin({
+    email: 'user1@apex.create',
+    password: 'user1',
   });
-  assert.deepEqual(okLogin, {});
+  assert.deepEqual(okDummyBuyer, {});
+
+  const okDummySeller = validateEmailPasswordLogin({
+    email: 'seller1@apex.create',
+    password: 'seller1',
+  });
+  assert.deepEqual(okDummySeller, {});
 
   const mismatchReg = validateRegistrationForm(
     {

@@ -68,7 +68,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.unitPrice is number && data.unitPrice > 0 && data.unitPrice <= 1000000
         && data.quantity is int && data.quantity >= 1 && data.quantity <= 99
-        && data.imageUrl is string && data.imageUrl.size() <= 500
+        && data.imageUrl is string && data.imageUrl.size() <= 300000
         && data.updatedAt is timestamp;
     }
 
@@ -104,6 +104,12 @@ service cloud.firestore {
         && (specs.size() == 0 || (specs[0] is string && specs[0].size() <= 120));
     }
 
+    function isValidImagesList(images) {
+      return images is list
+        && images.size() <= 4
+        && (images.size() == 0 || (images[0] is string && images[0].size() <= 300000));
+    }
+
     function isValidProduct(data, productId) {
       return data.keys().hasAll([
           'id', 'shopId', 'sellerId', 'shopName', 'shopRatingAvg',
@@ -114,7 +120,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'shopId', 'sellerId', 'shopName', 'shopRatingAvg',
           'title', 'sku', 'category', 'description', 'price', 'compareAtPrice',
-          'stock', 'imageUrl', 'specs', 'status', 'soldCount',
+          'stock', 'imageUrl', 'images', 'specs', 'status', 'soldCount',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == productId
@@ -129,7 +135,8 @@ service cloud.firestore {
         && data.price is number && data.price > 0 && data.price <= 1000000
         && (!('compareAtPrice' in data) || (data.compareAtPrice is number && data.compareAtPrice >= 0 && data.compareAtPrice <= 1000000))
         && data.stock is int && data.stock >= 0 && data.stock <= 100000
-        && data.imageUrl is string && data.imageUrl.size() <= 500
+        && data.imageUrl is string && data.imageUrl.size() <= 300000
+        && (!('images' in data) || isValidImagesList(data.images))
         && isValidSpecsList(data.specs)
         && data.status in ['active', 'draft', 'archived']
         && data.soldCount is int && data.soldCount >= 0 && data.soldCount <= 1000000
@@ -183,7 +190,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.unitPrice is number && data.unitPrice > 0 && data.unitPrice <= 1000000
         && data.quantity is int && data.quantity >= 1 && data.quantity <= 99
-        && data.imageUrl is string && data.imageUrl.size() <= 500;
+        && data.imageUrl is string && data.imageUrl.size() <= 300000;
     }
 
     function isValidReview(data, reviewId) {
@@ -498,7 +505,7 @@ service cloud.firestore {
             existing().sellerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'sku', 'category', 'description', 'price',
-              'compareAtPrice', 'stock', 'imageUrl', 'specs', 'status', 'updatedAt'
+              'compareAtPrice', 'stock', 'imageUrl', 'images', 'specs', 'status', 'updatedAt'
             ])
           ) || (
             // Buyer checkout action: bounded stock decrement matched with soldCount increment

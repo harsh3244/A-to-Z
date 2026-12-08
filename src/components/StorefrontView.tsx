@@ -297,23 +297,40 @@ export function StorefrontView({
 
         {/* Product Grid — Clean Amazon-inspired cards (no ratings on homepage cards) */}
         {visibleProducts.length === 0 ? (
-          <div className="mt-6 py-16 px-6 text-center border border-slate-200 rounded-xl bg-white">
-            <p className="font-display text-lg font-semibold text-slate-900">
-              No matching products found
-            </p>
-            <p className="mt-1.5 text-sm text-slate-600">
-              Try clearing your search or switching to another department.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                onSearchChange('');
-                resetFilters();
-              }}
-              className="mt-5 px-4 py-2 text-sm font-semibold text-slate-950 bg-amber-400 hover:bg-amber-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              Reset Filters
-            </button>
+          <div
+            data-testid={products.length === 0 ? 'empty-catalog-state' : 'empty-search-state'}
+            className="mt-6 py-16 px-6 text-center border border-slate-200 rounded-xl bg-white"
+          >
+            {products.length === 0 ? (
+              <>
+                <p className="font-display text-lg font-semibold text-slate-900">
+                  No products listed yet
+                </p>
+                <p className="mt-1.5 text-sm text-slate-600 max-w-md mx-auto">
+                  The catalog is ready for your own products. Sign in through Seller Login in the
+                  footer to publish items from Seller Studio.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-display text-lg font-semibold text-slate-900">
+                  No matching products found
+                </p>
+                <p className="mt-1.5 text-sm text-slate-600">
+                  Try clearing your search or switching to another department.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSearchChange('');
+                    resetFilters();
+                  }}
+                  className="mt-5 px-4 py-2 text-sm font-semibold text-slate-950 bg-amber-400 hover:bg-amber-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  Reset Filters
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div
